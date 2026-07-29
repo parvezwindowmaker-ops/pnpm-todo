@@ -10,6 +10,70 @@ const terminal = createInterface({
   output: stdout
 });
 
+// terminal.question() attaches a one-shot "line" listener, so a line arriving
+// between two prompts has nothing listening and is discarded. That loses input
+// whenever it is not typed strictly one line at a time: pasted text, typing
+// ahead of the prompt, or piping a script in. One permanent listener plus a
+// queue keeps every line in order.
+const pendingLines: string[] = [];
+let deliverLine: ((line: string | null) => void) | null = null;
+let inputEnded = false;
+
+terminal.on("line", (line: string) => {
+  const deliver = deliverLine;
+
+  if (deliver) {
+    deliverLine = null;
+    deliver(line);
+    return;
+  }
+
+  pendingLines.push(line);
+});
+
+terminal.on("close", () => {
+  inputEnded = true;
+
+  const deliver = deliverLine;
+
+  if (deliver) {
+    deliverLine = null;
+    deliver(null);
+  }
+});
+
+// Resolves to null once input has ended, so callers can shut down instead of
+// waiting on a prompt that can never be answered.
+async function ask(prompt: string): Promise<string | null> {
+  const queued = pendingLines.shift();
+
+  if (queued !== undefined) {
+    stdout.write(`${prompt}${queued}\n`);
+    return queued;
+  }
+
+  if (inputEnded) {
+    return null;
+  }
+
+  // setPrompt/prompt rather than stdout.write, so readline knows the prompt
+  // width and line editing does not chew into it.
+  terminal.setPrompt(prompt);
+  terminal.prompt();
+
+  const line = await new Promise<string | null>((resolve) => {
+    deliverLine = resolve;
+  });
+
+  // A terminal echoes what was typed; a pipe does not. Mirror it there so a
+  // scripted run produces a readable transcript.
+  if (line !== null && !stdin.isTTY) {
+    stdout.write(`${line}\n`);
+  }
+
+  return line;
+}
+
 function displayMenu(): void {
   console.log(`
 ========================
@@ -40,8 +104,13 @@ function displayTodos(todos: Todo[]): void {
   console.log();
 }
 
-async function addTodo(): Promise<void> {
-  const title = await terminal.question("Enter todo title: ");
+// These return false when input ended mid-prompt, which stops the menu loop.
+async function addTodo(): Promise<boolean> {
+  const title = await ask("Enter todo title: ");
+
+  if (title === null) {
+    return false;
+  }
 
   try {
     const todo = todoManager.add(title);
@@ -49,19 +118,40 @@ async function addTodo(): Promise<void> {
   } catch (error: unknown) {
     printError(error);
   }
+
+  return true;
 }
 
 function listTodos(): void {
   displayTodos(todoManager.getAll());
 }
 
-async function completeTodo(): Promise<void> {
-  const answer = await terminal.question("Enter todo ID: ");
-  const id = Number(answer);
+// Number("") is 0, which would otherwise be treated as a valid ID and reported
+// as "not found" rather than as bad input.
+function parseId(answer: string): number | null {
+  const trimmed = answer.trim();
 
-  if (!Number.isInteger(id)) {
+  if (!trimmed) {
+    return null;
+  }
+
+  const id = Number(trimmed);
+
+  return Number.isInteger(id) ? id : null;
+}
+
+async function completeTodo(): Promise<boolean> {
+  const answer = await ask("Enter todo ID: ");
+
+  if (answer === null) {
+    return false;
+  }
+
+  const id = parseId(answer);
+
+  if (id === null) {
     console.log("Please enter a valid integer ID.\n");
-    return;
+    return true;
   }
 
   try {
@@ -70,15 +160,22 @@ async function completeTodo(): Promise<void> {
   } catch (error: unknown) {
     printError(error);
   }
+
+  return true;
 }
 
-async function removeTodo(): Promise<void> {
-  const answer = await terminal.question("Enter todo ID: ");
-  const id = Number(answer);
+async function removeTodo(): Promise<boolean> {
+  const answer = await ask("Enter todo ID: ");
 
-  if (!Number.isInteger(id)) {
+  if (answer === null) {
+    return false;
+  }
+
+  const id = parseId(answer);
+
+  if (id === null) {
     console.log("Please enter a valid integer ID.\n");
-    return;
+    return true;
   }
 
   try {
@@ -87,6 +184,8 @@ async function removeTodo(): Promise<void> {
   } catch (error: unknown) {
     printError(error);
   }
+
+  return true;
 }
 
 function printError(error: unknown): void {
@@ -104,11 +203,15 @@ async function main(): Promise<void> {
   while (running) {
     displayMenu();
 
-    const choice = await terminal.question("Select an option: ");
+    const choice = await ask("Select an option: ");
+
+    if (choice === null) {
+      break;
+    }
 
     switch (choice.trim()) {
       case "1":
-        await addTodo();
+        running = await addTodo();
         break;
 
       case "2":
@@ -116,11 +219,11 @@ async function main(): Promise<void> {
         break;
 
       case "3":
-        await completeTodo();
+        running = await completeTodo();
         break;
 
       case "4":
-        await removeTodo();
+        running = await removeTodo();
         break;
 
       case "5":

@@ -49,12 +49,24 @@ Run these from the repository root.
 
 | Command | What it does |
 | --- | --- |
-| `pnpm start` | Run the CLI once |
-| `pnpm dev` | Run the CLI with `tsx watch`, restarting on file changes |
+| `pnpm start` | Run the CLI |
+| `pnpm dev` | Run the CLI (identical to `start` — see below) |
 | `pnpm typecheck` | Typecheck every package (`pnpm -r`) |
+| `pnpm typecheck:watch` | Re-typecheck the CLI on every save |
 | `pnpm --filter @todo/cli typecheck` | Typecheck only the CLI |
 | `pnpm --filter @todo/core typecheck` | Typecheck only the core package |
 | `pnpm -r list --depth -1` | List workspace packages and their resolved names |
+
+### Why `dev` does not use `tsx watch`
+
+`tsx watch` takes over stdin to implement its own "press Return to restart" control. It does
+not forward input to the script it runs, so **an interactive CLI under `tsx watch` can never
+receive a keystroke** — no menu option works, including Exit. There is no tsx flag to turn
+that off.
+
+Watch-restart would not help here anyway: todos are held in memory, so every restart would
+wipe them. For fast feedback while editing, run `pnpm typecheck:watch` in a second terminal
+and `pnpm dev` in the first.
 
 To add a dependency to one package rather than the whole workspace, always name the target
 explicitly — otherwise the result depends on your current directory:
@@ -82,9 +94,15 @@ Select an option:
 Todos are held in memory only, so they are gone when you exit. Adding persistence is the
 natural next step (see below).
 
-> The CLI is an interactive `readline` prompt loop and needs a real terminal. Piping input
-> into it (`echo 1 | pnpm start`) drops lines and exits early — this is expected, and
-> explained in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+Input is queued, so pasting several lines at once or typing ahead of the prompt works, and
+the CLI can also be driven non-interactively:
+
+```bash
+printf '1\nLearn pnpm\n2\n5\n' | pnpm start
+```
+
+Ending input — `Ctrl+D`, or a script running out of lines — exits cleanly rather than hanging
+on the prompt.
 
 ## Layout
 

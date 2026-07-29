@@ -261,33 +261,189 @@ Consequences:
 
 ---
 
-## Not a bug — piped input into the CLI drops lines
+## Error 3 — dropped input lines and a hang at end of input
 
-Feeding answers in via a pipe does not work reliably:
+**This was initially misdiagnosed here as expected behaviour. It was a real bug and is now
+fixed** in `apps/cli/src/index.ts`.
+
+### Symptoms
+
+Answers landed against the wrong prompt. This input:
 
 ```bash
 printf '1\nLearn pnpm\n2\n5\n' | pnpm start
 ```
 
-The run exits with code `0` but stops after the first prompt, or attaches the wrong text to
-the wrong question — a todo ends up titled `1` instead of `Learn pnpm`.
+created a todo titled `5` — the *last* line of input — and silently discarded `Learn pnpm`
+and `2`.
 
-`readline/promises` buffers all available input as soon as stdin is not a TTY. The `line`
-events fire before the next `question()` has registered its handler, so answers land against
-the wrong prompt or the pending promise never resolves. When stdin then closes, the readline
-interface closes with `main()` still awaiting, the event loop empties, and Node exits `0`.
-
-Interactive terminal use is unaffected, so no code change was made. Feeding input with a
-delay between lines runs the full menu loop correctly, which confirms the application logic
-is sound:
+Separately, when input ended the program hung on the prompt forever:
 
 ```bash
-for l in 1 "Learn pnpm" 2 3 1 2 5; do echo "$l"; sleep 0.4; done | pnpm start
+pnpm start < /dev/null      # sat at "Select an option:" until killed
 ```
 
-This only matters if you later want to drive the CLI from a script or test. At that point,
-switch to argument-based commands (`todo add "..."`) rather than an interactive prompt loop —
-non-interactive input and a `readline` menu are fundamentally a poor fit.
+### Root cause
+
+`terminal.question()` attaches a **one-shot** `line` listener. Between one `question()`
+resolving and the next one being called there is a window with no listener attached, and any
+line that arrives inside it is dropped on the floor.
+
+Instrumenting a readline interface with a permanent listener alongside `question()` shows it
+directly — input `one two three four`:
+
+```text
+Q1:   [line event] "two"     <- arrived in the gap, nothing was waiting for it
+Q1 got: "one"
+Q2: Q2 got: "three"          <- "two" is simply gone
+```
+
+This is not limited to pipes. It affects anything that delivers a line while no prompt is
+pending: **pasting multiple lines, or typing ahead before the prompt appears.**
+
+The hang is the same design with a different trigger. On end of input the interface emits
+`close`, the promise from `question()` never settles, `main()` stays awaited forever, and
+nothing prints.
+
+### Fix
+
+The input layer was rewritten to attach **one permanent** `line` listener that queues lines,
+plus a `close` handler:
+
+- A line arriving with no prompt pending is pushed onto a queue instead of discarded.
+- A prompt takes the next queued line if one is waiting, otherwise it waits.
+- `close` sets an end-of-input flag and resolves any pending prompt with `null`.
+- `ask()` returns `string | null`; `null` means input ended, and every caller shuts the menu
+  loop down cleanly instead of blocking.
+
+`setPrompt()` + `prompt()` are used rather than `stdout.write()` so readline knows the prompt
+width and line editing cannot erase it.
+
+Also fixed alongside: `Number("")` is `0`, so submitting an empty todo ID passed
+`Number.isInteger` and was reported as "Todo with ID 0 was not found" instead of as invalid
+input. IDs now go through a `parseId` helper that rejects blank input.
+
+### Verification
+
+Full lifecycle — add, add, list, complete, list, remove, list, exit — in one burst:
+
+```bash
+printf '1\nLearn pnpm\n1\nShip the CLI\n2\n3\n1\n2\n4\n2\n2\n5\n' | pnpm start
+```
+
+```text
+Added todo: Learn pnpm
+Added todo: Ship the CLI
+[ ] 1. Learn pnpm
+[ ] 2. Ship the CLI
+Completed todo: Learn pnpm
+[✓] 1. Learn pnpm
+[ ] 2. Ship the CLI
+Removed todo: Ship the CLI
+[✓] 1. Learn pnpm
+Goodbye!
+```
+
+End of input now exits cleanly instead of hanging:
+
+```bash
+pnpm start < /dev/null      # exit 0, prints "Goodbye!"
+printf '1\n' | pnpm start   # ends at "Enter todo title:", prints "Goodbye!"
+```
+
+Error paths all still report correctly: empty title, blank ID, non-numeric ID, decimal ID,
+unknown ID, and out-of-range menu choice.
+
+A side benefit: the CLI is now scriptable, so it can be driven from tests without a terminal.
+
+## Error 4 — no menu option works under `pnpm dev`
+
+The most user-visible failure of the four: the menu appears, and then nothing responds. Typing
+`1` does nothing, and Exit (`5`) does not work either.
+
+### Symptom
+
+```bash
+pnpm dev
+```
+
+The menu renders, the prompt appears, and every keystroke is ignored. Depending on the state
+of the input layer the program either sits there forever or prints `Goodbye!` immediately
+without accepting anything.
+
+`pnpm start` with the same input works perfectly, which is the tell — the difference is not
+the application, it is the runner.
+
+### Root cause
+
+`dev` was defined as:
+
+```json
+"dev": "tsx watch src/index.ts"
+```
+
+**`tsx watch` takes ownership of stdin to implement its own "press Return to restart"
+control, and does not forward input to the script it runs.**
+
+Demonstrated directly — pipe `hello` into a script under `tsx watch` that echoes anything it
+receives on stdin:
+
+```bash
+printf 'hello\n' | tsx watch -e "process.stdin.on('data',d=>console.log('GOT:',JSON.stringify(String(d))));process.stdin.on('end',()=>console.log('STDIN ENDED'))"
+```
+
+```text
+[tsx] Return key Restarting...
+STDIN ENDED
+```
+
+`GOT:` never prints. The watcher swallowed the input, interpreted the newline as its own
+restart command, and handed the child a closed stdin. Every keystroke intended for the menu
+went to tsx instead.
+
+There is no flag to disable this. `tsx watch --help` offers only `--clear-screen`,
+`--exclude`, `--include`, `--no-cache`, and `--tsconfig`.
+
+### Fix
+
+`dev` no longer uses watch mode:
+
+```diff
+- "dev": "tsx watch src/index.ts",
++ "dev": "tsx src/index.ts",
++ "typecheck:watch": "tsc --noEmit --watch"
+```
+
+Restart-on-save is the wrong tool for this program regardless of the stdin conflict: todos
+live in memory, so every restart would discard them, and the app owns the terminal for the
+whole session.
+
+The useful half of watch mode — instant feedback while editing — is kept as
+`pnpm typecheck:watch`, which needs no stdin. Run it in a second terminal alongside
+`pnpm dev`.
+
+### Verification
+
+```bash
+printf '1\nLearn pnpm\n1\nShip it\n2\n3\n1\n2\n5\n' | pnpm dev
+```
+
+```text
+Added todo: Learn pnpm
+Added todo: Ship it
+[ ] 1. Learn pnpm
+[ ] 2. Ship it
+Completed todo: Learn pnpm
+[✓] 1. Learn pnpm
+[ ] 2. Ship it
+Goodbye!
+```
+
+### Lesson
+
+A watcher and an interactive program both want to own the terminal, and the watcher wins
+silently. When a program works under one runner and not another, suspect the runner before
+rereading the application code — the bug here was in `package.json`, not in `index.ts`.
 
 ---
 

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "pnpm --filter @todo/cli dev",
     "start": "pnpm --filter @todo/cli start",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "typecheck:watch": "pnpm --filter @todo/cli typecheck:watch"
   },
   "keywords": [],
   "author": "",
