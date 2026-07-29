@@ -1,0 +1,27 @@
+# Keeps formatting consistent across editors, independent of personal settings.
+# VS Code needs the EditorConfig extension to honour this (see
+# .vscode/extensions.json).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{json,jsonc,yml,yaml}]
+indent_size = 2
+
+[*.md]
+# Trailing whitespace is significant in Markdown (two spaces = line break).
+trim_trailing_whitespace = false
+
+[*.{ps1,cmd,bat}]
+end_of_line = crlf
+
+[pnpm-lock.yaml]
+# Generated file — leave it exactly as pnpm writes it.
+insert_final_newline = unset
+trim_trailing_whitespace = unset

@@ -1,0 +1,61 @@
+{
+  // ---------------------------------------------------------------------------
+  // TypeScript
+  // ---------------------------------------------------------------------------
+  // Deliberately NOT set:
+  //
+  //   "typescript.tsdk": "node_modules/typescript/lib"
+  //
+  // That is the usual advice for pinning a workspace TypeScript version, but it
+  // would break IntelliSense here. This workspace has typescript@7.0.2 — the
+  // native compiler — whose package exposes only `bin: { tsc }`. There is no
+  // tsserver.js in node_modules/typescript/lib, and VS Code needs one.
+  //
+  // Consequence to be aware of: VS Code falls back to its own bundled
+  // TypeScript, so editor diagnostics and `pnpm typecheck` are produced by two
+  // different compilers and can disagree. Trust `pnpm typecheck`.
+
+  // Use workspace-relative import paths and the "node:" prefix style already
+  // used in the source.
+  "typescript.preferences.importModuleSpecifier": "non-relative",
+  "typescript.preferences.preferTypeOnlyAutoImports": true,
+  "typescript.updateImportsOnFileMove.enabled": "always",
+
+  // Surface unused/unreachable code as hints rather than silence.
+  "typescript.reportStyleChecksAsWarnings": true,
+
+  // ---------------------------------------------------------------------------
+  // Files
+  // ---------------------------------------------------------------------------
+  // Match .gitattributes so new files are not created with CRLF on Windows.
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+
+  // node_modules in a pnpm workspace is a large symlink farm. Excluding it from
+  // the file watcher and search avoids noticeable slowdowns.
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/.pnpm-store/**": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/pnpm-lock.yaml": true
+  },
+
+  // ---------------------------------------------------------------------------
+  // Editor
+  // ---------------------------------------------------------------------------
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "vscode.typescript-language-features",
+  "editor.tabSize": 2,
+  "editor.insertSpaces": true,
+
+  // ---------------------------------------------------------------------------
+  // Terminal
+  // ---------------------------------------------------------------------------
+  // The Todo CLI is an interactive readline prompt loop. It needs a real TTY —
+  // piping input into it drops lines (see TROUBLESHOOTING.md). Running it in the
+  // integrated terminal works correctly.
+  "terminal.integrated.defaultProfile.windows": "PowerShell"
+}

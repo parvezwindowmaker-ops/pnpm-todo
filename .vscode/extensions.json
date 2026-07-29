@@ -1,0 +1,13 @@
+{
+  "recommendations": [
+    // Applies .editorconfig — without this, VS Code ignores that file entirely.
+    "editorconfig.editorconfig",
+
+    // This workspace installs TypeScript 7, the native (Go) compiler. It ships
+    // only a `tsc` binary and no tsserver, so VS Code cannot use it for
+    // IntelliSense via typescript.tsdk. This extension provides the matching
+    // native language service, which keeps editor diagnostics aligned with what
+    // `pnpm typecheck` reports. See TROUBLESHOOTING.md for why that gap matters.
+    "ms-vscode.vscode-typescript-next"
+  ]
+}

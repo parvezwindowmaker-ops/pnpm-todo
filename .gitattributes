@@ -1,0 +1,31 @@
+# Normalize line endings. Without this, working on Windows commits CRLF and
+# anyone on macOS/Linux/CI sees the whole file as changed.
+#
+# `text=auto eol=lf` means: detect text files, store them with LF in git, and
+# check them out with LF. Modern editors (including VS Code) handle LF on
+# Windows fine, so there is no reason to check out CRLF for source.
+* text=auto eol=lf
+
+# Windows-only script formats genuinely need CRLF to execute reliably.
+*.ps1  text eol=crlf
+*.cmd  text eol=crlf
+*.bat  text eol=crlf
+
+# Shell scripts must keep LF or they break with a bad interpreter error.
+*.sh   text eol=lf
+
+# Lockfile: generated, never hand-edited. Collapse it in GitHub diffs and
+# keep it out of `git diff` noise. Do NOT add `merge=binary` — pnpm can
+# resolve lockfile conflicts itself when you re-run `pnpm install`.
+pnpm-lock.yaml linguist-generated=true -diff
+
+# Binary assets, so git never tries to normalize or diff them.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.pdf  binary
+*.woff binary
+*.woff2 binary

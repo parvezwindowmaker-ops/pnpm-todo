@@ -1,0 +1,37 @@
+# Which directories are workspace packages. Every direct child of these globs
+# that contains a package.json becomes a package: apps/cli and
+# packages/todo-core.
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# pnpm 11 blocks dependency lifecycle scripts by default. tsx depends on
+# esbuild, which ships a postinstall, so it is approved explicitly here.
+allowBuilds:
+  esbuild: true
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+# These live here rather than in .npmrc. pnpm 10+ reads its own settings from
+# this file using camelCase keys; pnpm-specific entries in a project .npmrc are
+# ignored. Verify what is actually in effect with `pnpm config list`.
+
+# Resolve a dependency from this workspace whenever a local package matches,
+# instead of fetching a same-named package from the npm registry. The
+# "workspace:*" protocol already forces local resolution, so treat this as
+# defence in depth for plain semver specs.
+linkWorkspacePackages: true
+
+# When several workspace packages could satisfy a range, prefer the local one.
+preferWorkspacePackages: true
+
+# Refuse to install on an unsupported Node version instead of failing later
+# with a confusing runtime or compiler error. Paired with "engines" in the root
+# package.json.
+engineStrict: true
+
+# Deliberately NOT set: shamefullyHoist. Flattening node_modules would hide
+# exactly the missing-dependency bug documented in TROUBLESHOOTING.md, where
+# @types/node was installed at the root but never declared by the package that
+# imported Node built-ins.
